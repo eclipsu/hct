@@ -126,6 +126,14 @@ class Feed(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_recent_reports_are_kept_once_and_expire(self):
+        recent, bus = app.Recent(), {"id": "x", "time": 1000}
+        recent.add([bus], 1000)
+        recent.add([bus, {"id": "x", "time": 1060}], 1060)
+        self.assertEqual([b["time"] for b in recent.get()], [1000, 1060])
+        recent.add([], 1030 + app.RECENT_S)
+        self.assertEqual([b["time"] for b in recent.get()], [1060])
+
     def test_serves_listed_photos_only(self):
         photos = app.load_photos()
         listed = next(iter(photos))

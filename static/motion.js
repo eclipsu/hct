@@ -185,10 +185,63 @@ function scheduledPace(trip, d) {
   return (at(from + span) - at(from)) / span;
 }
 
+const KEEP_S = 3 * 3600;       // how much recent movement to remember
+const HALF_LIFE_S = 1200;      // older movement counts for less
+const BIN_M = 200;
+const TRUST_M = 400;           // metres of evidence at which a stretch's own pace counts as much as the general one
+
+// Recent real movement of every bus. Pace is seconds per metre, so time stuck or at stops is included.
+export class History {
+  constructor() { this.moves = new Map(); this.last = new Map(); }
+
+  add(id, route, {lon, lat, time, speed, course}) {
+    const old = this.last.get(id);
+    if (old && time <= old.time) return;
+    const d = snap(route.path, ...toXY(lon, lat), course, speed ?? 0, old?.d ?? null);
+    if (d === null) { this.last.delete(id); return; }
+    const took = old ? time - old.time : Infinity, went = old ? gap(route.path, old.d, d) : 0;
+    const still = went < 15 ? (old?.still ?? 0) + 1 : 0;
+    this.last.set(id, {d, time, still});
+    const atEnd = Math.abs(gap(route.path, d, 0)) < 80 || (old && Math.abs(gap(route.path, old.d, 0)) < 80);
+    if (took > 300 || went < -30 || went / took > 30 || still > 2 || atEnd) return; // gap, glitch, break or layover
+    const list = (this.moves.get(route.key) ?? []).filter(m => time - m.time < KEEP_S);
+    list.push({id, time, from: old.d, went: Math.max(0, went), took});
+    this.moves.set(route.key, list);
+  }
+
+  // Seconds to cover the route from one distance to another, or null with nothing to go on.
+  travel(route, from, to, id, now) {
+    const weigh = m => 0.5 ** (Math.max(0, now - m.time) / HALF_LIFE_S);
+    const total = list => list.reduce((s, m) => ({t: s.t + m.took * weigh(m), d: s.d + m.went * weigh(m)}), {t: 0, d: 0});
+    const all = total([...this.moves.values()].flat());
+    if (all.d < 500) return null;
+    // Each level leans on the wider one until it has evidence of its own: all buses, this route, this bus.
+    const lean = (s, wider, metres) => (s.t + wider * metres) / (s.d + metres);
+    const moves = this.moves.get(route.key) ?? [];
+    const general = lean(total(moves), all.t / all.d, 1000);
+    const own = lean(total(moves.filter(m => m.id === id && now - m.time < 600)), general, 1500);
+    let seconds = 0;
+    for (let at = from; at < to; at += BIN_M) {
+      const end = Math.min(to, at + BIN_M), here = {t: 0, d: 0};
+      for (const m of moves) {
+        const start = at + gap(route.path, at, m.from), shared = Math.min(end, start + m.went) - Math.max(at, start);
+        if (m.went < 1 ? start < at || start >= end : shared <= 0) continue;
+        const part = m.went < 1 ? 1 : shared / m.went;
+        here.t += m.took * part * weigh(m);
+        here.d += m.went * part * weigh(m);
+      }
+      const near = 0.5 ** ((at - from) / 1500); // this bus's own pace says most about the road just ahead
+      seconds += (end - at) * lean(here, own * near + general * (1 - near), TRUST_M);
+    }
+    return seconds;
+  }
+}
+
 export class LiveBus extends Moving {
-  constructor(path, features, trip = null) {
+  constructor(path, features, trip = null, paceAhead = () => null) {
     super(path, features);
     this.trip = trip;
+    this.paceAhead = paceAhead; // measured m/s from a distance onwards, or null
     this.slide = null;      // a glide along the route to a corrected position
     this.time = -Infinity;  // when the position was reported, epoch seconds
     this.on = null;         // reported distance along the route, or null if off it
@@ -218,8 +271,9 @@ export class LiveBus extends Moving {
       this.rebase();
       return;
     }
-    // Average speed to expect, stops included: half how it has been going, half the timetable.
-    const planned = this.trip && scheduledPace(this.trip, this.on), recent = waited < 300 ? covered : Infinity;
+    // Average speed to expect, stops included: half how it has been going, half what buses have been doing on
+    // the road ahead. The timetable stands in only until there is something measured.
+    const planned = this.paceAhead(this.on, now) ?? (this.trip && scheduledPace(this.trip, this.on)), recent = waited < 300 ? covered : Infinity;
     const usual = planned ?? v * 0.7;
     this.pace = Math.min(crawl, Math.max(2, Number.isFinite(recent) ? (recent + usual) / 2 : usual));
     this.origin = new Driver(this.path, this.features, this.on, v);
@@ -406,14 +460,13 @@ export function ahead(bus, trip, now, secondsToday) {
     .reduce((best, d) => best === null || Math.abs(d) < Math.abs(best) ? d : best, null);
 }
 
-// When a live bus should reach a stop, epoch seconds: its last report plus the timetable's running time.
-// Null if that can't be said: old report, off the route, idle, at the terminal, or already past the stop.
-export function arrival(bus, trip, stopId, now) {
+// When a live bus should reach a stop, epoch seconds: its last report plus how long buses have really been
+// taking over that road. Null if that can't be said: no data yet, or the bus isn't under way or is past the stop.
+export function arrival(bus, route, stopId, now, history, id) {
   if (!underWay(bus, now)) return null;
-  const {along, seconds, stops} = trip;
-  const next = stops.findIndex((id, i) => id === stopId && along[i] > bus.on);
-  if (next < 0) return null;
-  return bus.time + seconds[next] - secondsAt(trip, bus.on);
+  const {along, stops} = route.trip, next = stops.findIndex((s, i) => s === stopId && along[i] > bus.on);
+  const takes = next < 0 ? null : history.travel(route, bus.on, along[next], id, now);
+  return takes === null ? null : bus.time + takes;
 }
 
 // Join trips into vehicles: a bus takes the next trip that starts after it gets back.

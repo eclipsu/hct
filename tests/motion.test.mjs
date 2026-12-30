@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {LiveBus, SimulatedBus, Driver, ahead, arrival, assignVehicles, buildPath, gap, isRed, makeFeatures, pointAt, slice, toLonLat, wrap}
+import {History, LiveBus, SimulatedBus, Driver, ahead, arrival, assignVehicles, buildPath, gap, isRed, makeFeatures, pointAt, slice, toLonLat, wrap}
   from "../static/motion.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -227,17 +227,46 @@ test("tags a bus by the age of its report, and as idle or unknown", () => {
   assert.equal(bus.freshness(1452), "fresh");
 });
 
-for (const r of network.routes) test(`${r.key}: arrival estimates match the timetable for a bus on time`, () => {
-  const path = buildPath(r.shape), {along, seconds, stops} = r.trip, last = stops.length - 2;
-  const target = stops.findIndex((id, i) => i > 4 && stops.indexOf(id) === i && stops.lastIndexOf(id) === i);
-  const from = target - 2, bus = new LiveBus(path, []);
-  bus.report(report(path, along[from], 1000, 8), 1005);
-  assert.ok(target > 0 && target <= last);
-  if (Math.abs(gap(path, bus.on, along[from])) < 5) near(arrival(bus, r.trip, stops[target], 1005), 1000 + seconds[target] - seconds[from], 15);
-  assert.equal(arrival(bus, r.trip, stops[target], 1300), null);     // report too old
-  assert.equal(arrival(bus, r.trip, "no such stop", 1005), null);
-  bus.report(report(path, along[target] + 30, 1400, 8), 1405);
-  if (bus.on > along[target]) assert.equal(arrival(bus, r.trip, stops[target], 1405), null); // already past
+const loop = {key: "loop", path: square, trip: {along: [0, 6000, 10000], seconds: [0, 60, 120], stops: ["a", "b", "a"]}};
+// One bus driving the square at a given pace, reporting every minute.
+function drive(history, id, from, to, start, speed) {
+  let t = start;
+  for (let d = from; d <= to; d += speed * 60, t += 60) history.add(id, loop, report(square, d, t, speed));
+  return t - 60;
+}
+
+test("arrivals come from measured speeds, not the timetable", () => {
+  for (const speed of [4, 9]) { // the timetable above claims 100 m/s
+    const history = new History(), t = drive(history, "one", 500, 3000, 0, speed), bus = new LiveBus(square, []);
+    const at = history.last.get("one").d;
+    bus.report(report(square, at, t, speed), t + 5);
+    near(arrival(bus, loop, "b", t + 5, history, "one") - t, (6000 - at) / speed, 10);
+    assert.equal(arrival(bus, loop, "b", t + 400, history, "one"), null);   // report too old
+    assert.equal(arrival(bus, loop, "nowhere", t + 5, history, "one"), null);
+    assert.equal(arrival(bus, loop, "b", t + 5, new History(), "one"), null); // nothing measured yet
+  }
+});
+
+test("a jam met by one bus delays the prediction for the next", () => {
+  const time = jam => {
+    const history = new History();
+    let t = drive(history, "first", 500, 3000, 0, 8);
+    t = drive(history, "first", history.last.get("first").d + 60, 4500, t + 60, jam);
+    t = drive(history, "first", history.last.get("first").d + 60, 7000, t + 60, 8);
+    drive(history, "second", 500, 2000, t - 180, 8);
+    return history.travel(loop, 2000, 6000, "second", t);
+  };
+  assert.ok(time(1.5) > time(8) + 200, `${time(1.5)} against ${time(8)}`);
+});
+
+test("old movement counts for less, and breaks don't count", () => {
+  const history = new History();
+  drive(history, "slow", 500, 4000, 0, 3);
+  const t = drive(history, "quick", 500, 4000, 7200, 9);
+  near(history.travel(loop, 1000, 4000, "quick", t), 3000 / 9, 40);
+  const before = history.travel(loop, 1000, 4000, "other", t);
+  for (let k = 0; k < 30; k++) history.add("parked", loop, report(square, 2000, t + k * 60, 0));
+  assert.ok(history.travel(loop, 1000, 4000, "other", t) < before + 200);
 });
 
 for (const r of network.routes) test(`${r.key}: knows a bus running ahead, on time or late`, () => {

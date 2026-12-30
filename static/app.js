@@ -1,4 +1,4 @@
-import {LiveBus, SimulatedBus, ahead, arrival, assignVehicles, buildPath, makeFeatures, slice, toLonLat} from "./motion.js";
+import {History, LiveBus, SimulatedBus, ahead, arrival, assignVehicles, buildPath, makeFeatures, slice, toLonLat} from "./motion.js";
 
 const POLL_MS = 10000;
 const MAX_AGE_S = 600;
@@ -39,6 +39,7 @@ let band = "all", selected = null; // {bus}, {stop} or {segment}
 const now = () => Date.now() / 1000 + clockOffset;
 
 let mode = "live";
+const history = new History(); // what buses have really been doing lately
 const live = new Map();       // id -> marker entry
 let simulated = [];           // marker entries
 const sim = {t: 8 * 3600, playing: true, rate: 1};
@@ -390,8 +391,10 @@ async function poll() {
     for (const b of data.buses) {
       if (!live.has(b.id)) {
         const route = routes.get(b.route) || null;
-        live.set(b.id, makeEntry(b.id, route, new LiveBus(route && route.path, route ? route.features : [], route?.trip)));
+        live.set(b.id, makeEntry(b.id, route, new LiveBus(route && route.path, route ? route.features : [], route?.trip,
+          (d, t) => { const s = history.travel(route, d, d + 800, b.id, t); return s && 800 / s; })));
       }
+      if (routes.has(b.route)) history.add(b.id, routes.get(b.route), b);
       live.get(b.id).bus.report(b, now());
     }
     if (!data.error || live.size) feedLoaded = true;
@@ -490,21 +493,22 @@ function streetView(stop) {
     src: `https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(mapsKey)}&location=${encodeURIComponent(at)}`}), link];
 }
 
-// Each live bus due at the stop on this route, soonest first: minutes away, and how it is running.
+// Each live bus due at the stop on this route, in minutes, soonest first.
 function estimates(key, stop) {
   const t = now();
   return [...live.values()].filter(e => e.route?.key === key)
-    .map(e => ({at: arrival(e.bus, e.route.trip, stop.id, t), running: punctuality(e)})).filter(x => x.at !== null)
-    .map(x => ({minutes: Math.max(0, Math.round((x.at - t) / 60)), running: x.running}))
-    .sort((a, b) => a.minutes - b.minutes)
-    .filter((x, i, all) => !i || x.minutes !== all[i - 1].minutes);
+    .map(e => arrival(e.bus, e.route, stop.id, t, history, e.id)).filter(at => at !== null)
+    .map(at => Math.max(0, Math.round((at - t) / 60))).sort((a, b) => a - b)
+    .filter((m, i, all) => m !== all[i - 1]);
 }
 
 // "3 min early", or null if we can't say. The timetable is in whole minutes, so 1 either way is on time.
 function punctuality({bus, route}) {
   if (mode !== "live" || !route || !services.length) return null;
   const s = ahead(bus, route.trip, now(), secondsToday());
-  if (s === null) return null;
+  return s === null ? null : early(s);
+}
+function early(s) {
   const m = Math.round(Math.abs(s) / 60);
   return m <= 1 ? "On time" : s > 0 ? `${m} min early` : `${m} min late`;
 }
@@ -550,12 +554,13 @@ function refreshCard() {
       const byService = selected.stop.times[line.dataset.key];
       const due = mode === "live" ? estimates(line.dataset.key, selected.stop) : [], eta = line.querySelector(".eta");
       eta.hidden = !due.length;
-      setText(eta, !due.length ? "" : `${clock(t + due[0].minutes * 60)} (${wait(due[0].minutes)})`
-        + (due.length > 1 ? `, then ${due.slice(1).map(({minutes: m}) => `${clock(t + m * 60)} (${wait(m)})`).join(", ")}` : ""));
+      setText(eta, !due.length ? "" : `${clock(t + due[0] * 60)} (${wait(due[0])})`
+        + (due.length > 1 ? `, then ${due.slice(1).map(m => `${clock(t + m * 60)} (${wait(m)})`).join(", ")}` : ""));
       const running = line.querySelector(".running");
-      running.hidden = !due[0]?.running;
-      setText(running, due[0]?.running ?? "");
       const today = (mode === "live" ? services.flatMap(s => byService[s] || []) : Object.values(byService).flat()).sort((a, b) => a - b);
+      const at = t + due[0] * 60, planned = today.reduce((best, s) => Math.abs(s - at) < Math.abs(best - at) ? s : best, Infinity);
+      running.hidden = !due.length || !today.length;
+      setText(running, running.hidden ? "" : early(planned - at));
       const next = today.filter(s => s >= t).slice(0, 3);
       setText(line.querySelector(".next"), !today.length ? "No service today"
         : !next.length ? "No more buses today" : `Scheduled: ${clock(next[0])} (${wait(Math.floor(next[0] / 60) - Math.floor(t / 60))})`
@@ -567,8 +572,8 @@ function refreshCard() {
 // ---- start ----
 let signs;
 async function start() {
-  const [network, found, config, style] = await Promise.all([getJSON("api/network"), getJSON("api/speeds"),
-    getJSON("api/config").catch(() => ({})),
+  const [network, found, config, recent, style] = await Promise.all([getJSON("api/network"), getJSON("api/speeds"),
+    getJSON("api/config").catch(() => ({})), getJSON("api/recent").catch(() => []),
     getJSON(STYLE).catch(e => { console.error(e); return BLANK; })]);
   measured = found;
   mapsKey = config.maps_key || "";
@@ -586,6 +591,7 @@ async function start() {
     r.segments.forEach((s, index) => segments.push({...s, index, route, id: segments.length, line: slice(route.path, s.start, s.end)}));
   }
   for (const s of network.stops) stops.set(s.id, s);
+  for (const b of recent) if (routes.has(b.route)) history.add(b.id, routes.get(b.route), b);
   const starts = network.routes.flatMap(r => [r.trip.starts[0], r.trip.starts.at(-1) + r.trip.seconds.at(-1)]);
   $("time").min = Math.min(...starts);
   $("time").max = Math.max(...starts);

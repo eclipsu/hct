@@ -38,6 +38,7 @@ FEED = (
 )
 MIN_INTERVAL_S = 10       # never ask the feed more often than this
 RECORD_EVERY_S = 30      # how often the recorder looks at the shared cache
+RECENT_S = 3 * 3600       # how long to remember reports for predictions, in memory only
 MAX_AGE_S = 600           # hide positions older than this
 
 # GTFS has pure green and yellow for these two, which vanish on a light map.
@@ -269,6 +270,23 @@ class FeedCache:
             return self._features, self._error
 
 
+class Recent:
+    """The last few hours of reports, for arrival predictions. Never saved; gone when the app stops."""
+
+    def __init__(self):
+        self._lock, self._reports = threading.Lock(), {}
+
+    def add(self, buses, now):
+        with self._lock:
+            for b in buses:
+                self._reports[b["id"], b["time"]] = b
+            self._reports = {k: b for k, b in self._reports.items() if now - b["time"] <= RECENT_S}
+
+    def get(self):
+        with self._lock:
+            return sorted(self._reports.values(), key=lambda b: b["time"])
+
+
 # ---------------------------------------------------------------- web server
 
 def load_photos():
@@ -291,12 +309,14 @@ def make_handler(network, calendar, exceptions, cache, now=time.time, measured=N
     photo_paths = {f"/stops/{k}.jpg": PHOTOS / f"{k}.jpg" for k in photos}  # nothing else is served
     network_body = json.dumps(network, separators=(",", ":")).encode()
     route_keys = [r["key"] for r in network["routes"]]
+    recent = Recent()
 
     def live():
         features, error = cache.get()
         t = now()
         today = dt.datetime.fromtimestamp(t, TZ).date()
         buses = [b for b in parse_buses(features, route_keys) if t - b["time"] <= MAX_AGE_S]
+        recent.add(buses, t)
         return json.dumps({"now": t, "recording": recording, "error": error, "buses": buses,
                            "next_service": next_service(today, calendar, exceptions),
                            "services": services_on(today, calendar, exceptions)}).encode()
@@ -306,6 +326,8 @@ def make_handler(network, calendar, exceptions, cache, now=time.time, measured=N
             path = self.path.split("?")[0]
             if path == "/api/buses":
                 self.reply(200, "application/json", live())
+            elif path == "/api/recent":
+                self.reply(200, "application/json", json.dumps(recent.get()).encode())
             elif path == "/api/network":
                 self.reply(200, "application/json", network_body)
             elif path == "/api/config":

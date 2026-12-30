@@ -14,7 +14,7 @@ It needs Python 3.9 or later and an internet connection, and no packages or API 
   minutes, so stops are grouped into stretches of at least 5 minutes. Every trip on a route has the same
   running times, so time of day changes nothing until there are measured speeds.
 - **Live buses** are real reports, about a minute apart. Motion and speed between reports are estimated,
-  for at most 150 seconds, from the bus's recent progress and the timetable. A new report
+  for at most 150 seconds, from recent bus speeds. A new report
   corrects the position with a short glide. After 150 seconds no speed is shown.
 - **Simulation** follows the timetable and doesn't use the feed. Red lights are modeled in both modes.
 - **Signs and signals per mile** are a clue to slow stretches, not proof.
@@ -23,8 +23,9 @@ It needs Python 3.9 or later and an internet connection, and no packages or API 
   its position is predicted (to 150 s), red to 3 min,
   "??" after that. "idle" means two or more reports in a row without moving. Red means no recent report, not
   that the bus is stuck.
-- **Arrival estimates** are the bus's last reported position plus the timetable's running time. No traffic data.
-  Only for the bus's current loop, and not while it is idle, silent, off its route or at the terminal.
+- **Arrival times** use the bus's last reported position and how fast buses have really been covering the road
+  ahead, from the last 3 hours of reports, newest counting most. No timetable. It needs a few minutes of reports
+  first. The buffer is only in memory, fills while someone has the map open, and is gone when the app stops.
 - **Ahead, on time or late** compares a bus's last report with the nearest scheduled trip, so a very late bus can
   look early for the next one.
 
