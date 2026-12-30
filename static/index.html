@@ -21,7 +21,7 @@
   <p id="status">Loading buses…</p>
   <p id="recording" hidden>Recording bus positions</p>
   <div class="legend">
-    <p id="source">Scheduled speed, not actual</p>
+    <p id="source">Scheduled speed</p>
     <div class="ramp"></div>
     <div class="ends"><span>8 mph</span><span>16</span><span>24+</span></div>
   </div>
@@ -39,9 +39,10 @@
         <button id="show-stop-signs" type="button" class="layer">Stop signs</button>
         <button id="show-signals" type="button" class="layer">Signals</button>
       </div>
+      <div id="band-row" hidden>
       <label for="band">Time of day</label>
       <select id="band"></select>
-      <p class="note" id="band-note"></p>
+      </div>
     </details>
   </div>
 </header>

@@ -67,11 +67,9 @@ function drawSpeeds() {
     geometry: {type: "LineString", coordinates: s.line}}))));
 
   const shown = segments.filter(s => !hidden.has(s.route.key)), actual = shown.filter(s => speedOf(s).actual).length;
-  setText($("source"), !actual ? "Scheduled speed, not actual"
-    : actual === shown.length ? "Measured average speed" : "Speed: part measured, part scheduled");
-  setText($("band-note"), measured.ready
-    ? "Gaps use the scheduled speed."
-    : "No effect until speeds are measured.");
+  setText($("source"), !actual ? "Scheduled speed"
+    : actual === shown.length ? "Measured speed" : "Measured and scheduled speed");
+  $("band-row").hidden = !measured.ready; // the timetable is the same all day
   $("slowest").replaceChildren(...slow.map(s => {
     const b = el("button", {type: "button"}, el("i"),
       el("span", {textContent: title(s)}), el("b", {textContent: `${Math.round(speedOf(s).mph)} mph`}));
@@ -375,9 +373,9 @@ function drawPlayer() {
 }
 
 function showStatus() {
-  if (mode === "sim") return setText($("status"), "Simulated from the timetable");
+  if (mode === "sim") return setText($("status"), "Simulation");
   if (!feedLoaded) return;
-  setText($("status"), `${plural([...live.values()].filter(e => e.shown).length, "bus", "buses")} live, movement estimated`);
+  setText($("status"), `${plural([...live.values()].filter(e => e.shown).length, "bus", "buses")} live`);
 }
 
 let pollTimer;
@@ -450,14 +448,11 @@ function segmentCard(s) {
   const row = (name, key) => el("tr", {}, el("th", {scope: "row", textContent: name}),
     el("td", {textContent: s[key].toFixed(1)}), el("td", {textContent: mean(key).toFixed(1)}));
   return [bar(s.route.color), el("h2", {textContent: title(s)}),
-    el("p", {textContent: s.route.name + (isSlow(s) ? ". One of the slowest stretches shown." : "")}),
+    el("p", {textContent: s.route.name + (isSlow(s) ? ", slow stretch" : "")}),
     el("p", {className: "big", textContent: `${mph.toFixed(1)} mph`}),
-    el("p", {className: "note", textContent: actual ? "Average of recorded positions, stops included."
-      : `Scheduled, not actual: ${s.miles} miles in ${s.minutes} minutes, stops included.`}),
+    el("p", {className: "note", textContent: actual ? "Measured" : "Scheduled"}),
     el("table", {}, el("thead", {}, el("tr", {}, el("th", {textContent: "Per mile"}), el("th", {textContent: "Here"}), el("th", {textContent: "Route"}))),
-      el("tbody", {}, row("Traffic signals", "signals_per_mile"), row("Stop signs", "signs_per_mile"), row("Bus stops", "stops_per_mile"))),
-    el("p", {className: "note", textContent: "A clue, not proof. Traffic and boarding also slow buses, and a sign may not apply to the bus's direction."
-      + (s.unclear ? ` ${plural(s.unclear, "sign or signal", "signs or signals")} counted here ${s.unclear === 1 ? "has" : "have"} no clear direction on the map.` : "")})];
+      el("tbody", {}, row("Traffic signals", "signals_per_mile"), row("Stop signs", "signs_per_mile"), row("Bus stops", "stops_per_mile")))];
 }
 
 const chicago = new Intl.DateTimeFormat("en-US", {timeZone: "America/Chicago", hourCycle: "h23",
@@ -487,7 +482,7 @@ function photo(stop) {
 // Google's street photos. The embed needs a key; the link never does.
 function streetView(stop) {
   const at = `${stop.lat},${stop.lon}`;
-  const link = el("a", {className: "street-link", target: "_blank", rel: "noopener", textContent: "Open in Google Street View",
+  const link = el("a", {className: "street-link", target: "_blank", rel: "noopener", textContent: "Google Street View",
     href: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${encodeURIComponent(at)}`});
   if (!mapsKey) return [link];
   return [el("iframe", {className: "street", title: `Street View near ${stop.name}`, allowFullscreen: true,
@@ -505,33 +500,31 @@ function estimates(key, stop) {
     .filter((x, i, all) => !i || x.minutes !== all[i - 1].minutes);
 }
 
-// "3 min ahead of schedule", or null if we can't say. The timetable is in whole minutes, so 1 either way is on time.
+// "3 min early", or null if we can't say. The timetable is in whole minutes, so 1 either way is on time.
 function punctuality({bus, route}) {
   if (mode !== "live" || !route || !services.length) return null;
   const s = ahead(bus, route.trip, now(), secondsToday());
   if (s === null) return null;
   const m = Math.round(Math.abs(s) / 60);
-  return m <= 1 ? "On time" : s > 0 ? `${m} min ahead of schedule` : `${m} min late`;
+  return m <= 1 ? "On time" : s > 0 ? `${m} min early` : `${m} min late`;
 }
 
-const wait = m => m < 1 ? "now" : m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ""}`;
+const wait = m => m < 1 ? "now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ""}`;
 
 function stopCard(stop) {
   const lines = Object.entries(stop.times).map(([key, byService]) => {
     const r = routes.get(key);
     const all = [...new Set(Object.values(byService).flat())].sort((a, b) => a - b);
     const line = el("div", {className: "line"}, el("h3", {}, el("i"), r.name), el("p", {className: "eta", hidden: true}), el("p", {className: "running", hidden: true}), el("p", {className: "next"}),
-      el("details", {}, el("summary", {textContent: `All ${all.length} scheduled times`}),
+      el("details", {}, el("summary", {textContent: "All times"}),
         el("ul", {className: "times"}, ...all.map(s => el("li", {textContent: clock(s)})))));
     line.style.setProperty("--route", r.color);
     line.dataset.key = key;
     return line;
   });
   return [el("h2", {textContent: stop.name}), ...photo(stop),
-    el("p", {className: "note", textContent: mode === "live"
-      ? "Green times are estimates from each bus's last report and the timetable, not traffic." : "Scheduled times, not live predictions."}),
     ...streetView(stop),
-    ...(lines.length ? lines : [el("p", {className: "line", textContent: "No scheduled times for this stop."})])];
+    ...(lines.length ? lines : [el("p", {className: "line", textContent: "No buses"})])];
 }
 
 function ago(s) {
@@ -549,15 +542,15 @@ function refreshCard() {
     setText($("running"), running ?? "");
     const state = mode === "live" ? bus.freshness(now()) : "simulated", age = ago(now() - bus.time);
     $("age").dataset.state = state;
-    setText($("age"), state === "simulated" ? "Simulated" : state === "idle" ? `Idle, updated ${age}`
-      : state === "old" ? `No update for ${age.replace(" ago", "")}` : state === "unknown" ? `?? Last heard ${age}` : state === "recent" && bus.driver ? `Predicted, last report ${age}` : `Updated ${age}`);
+    setText($("age"), state === "simulated" ? "Simulated" : state === "idle" ? `Idle, ${age}`
+      : state === "old" ? `No update for ${age.replace(" ago", "")}` : state === "unknown" ? `?? ${age}` : state === "recent" && bus.driver ? `Predicted, ${age}` : `Updated ${age}`);
   } else if (selected?.stop) {
     const t = mode === "live" ? secondsToday() : sim.t;
     for (const line of $("details").querySelectorAll(".line[data-key]")) {
       const byService = selected.stop.times[line.dataset.key];
       const due = mode === "live" ? estimates(line.dataset.key, selected.stop) : [], eta = line.querySelector(".eta");
       eta.hidden = !due.length;
-      setText(eta, !due.length ? "" : `Bus at about ${clock(t + due[0].minutes * 60)} (${wait(due[0].minutes)})`
+      setText(eta, !due.length ? "" : `${clock(t + due[0].minutes * 60)} (${wait(due[0].minutes)})`
         + (due.length > 1 ? `, then ${due.slice(1).map(({minutes: m}) => `${clock(t + m * 60)} (${wait(m)})`).join(", ")}` : ""));
       const running = line.querySelector(".running");
       running.hidden = !due[0]?.running;
