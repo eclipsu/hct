@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {LiveBus, SimulatedBus, Driver, arrival, assignVehicles, buildPath, gap, isRed, makeFeatures, pointAt, slice, toLonLat, wrap}
+import {LiveBus, SimulatedBus, Driver, ahead, arrival, assignVehicles, buildPath, gap, isRed, makeFeatures, pointAt, slice, toLonLat, wrap}
   from "../static/motion.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -238,4 +238,20 @@ for (const r of network.routes) test(`${r.key}: arrival estimates match the time
   assert.equal(arrival(bus, r.trip, "no such stop", 1005), null);
   bus.report(report(path, along[target] + 30, 1400, 8), 1405);
   if (bus.on > along[target]) assert.equal(arrival(bus, r.trip, stops[target], 1405), null); // already past
+});
+
+for (const r of network.routes) test(`${r.key}: knows a bus running ahead, on time or late`, () => {
+  const path = buildPath(r.shape), {along, seconds, starts} = r.trip;
+  const i = along.findIndex((d, k) => { // a stop where the snap is not in doubt
+    const b = new LiveBus(path, []);
+    b.report(report(path, d, 0, 8), 5);
+    return k > 3 && Math.abs(b.on - d) < 5;
+  });
+  assert.ok(i > 0);
+  for (const early of [240, 0, -240]) {
+    const bus = new LiveBus(path, []), clock = starts[2] + seconds[i] - early; // seconds of the day at the report
+    bus.report(report(path, along[i], 1000, 8), 1005);
+    near(ahead(bus, r.trip, 1020, clock + 20), early, 15);
+    assert.equal(ahead(bus, r.trip, 1300, clock + 300), null);
+  }
 });

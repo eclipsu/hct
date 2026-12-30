@@ -1,4 +1,4 @@
-import {LiveBus, SimulatedBus, arrival, assignVehicles, buildPath, makeFeatures, slice, toLonLat} from "./motion.js";
+import {LiveBus, SimulatedBus, ahead, arrival, assignVehicles, buildPath, makeFeatures, slice, toLonLat} from "./motion.js";
 
 const POLL_MS = 10000;
 const MAX_AGE_S = 600;
@@ -441,7 +441,7 @@ const bar = color => {
 
 function busCard({route}) {
   return [bar(route ? route.color : "#6b7280"), el("h2", {textContent: route ? route.name : "Bus, route unknown"}),
-    el("p", {id: "doing"}), el("p", {id: "age"})];
+    el("p", {id: "doing"}), el("p", {id: "running", className: "running", hidden: true}), el("p", {id: "age"})];
 }
 
 function segmentCard(s) {
@@ -495,12 +495,23 @@ function streetView(stop) {
     src: `https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(mapsKey)}&location=${encodeURIComponent(at)}`}), link];
 }
 
-// Minutes until each live bus on this route should reach the stop, soonest first.
+// Each live bus due at the stop on this route, soonest first: minutes away, and how it is running.
 function estimates(key, stop) {
   const t = now();
-  return [...new Set([...live.values()].filter(e => e.route?.key === key)
-    .map(e => arrival(e.bus, e.route.trip, stop.id, t)).filter(at => at !== null)
-    .map(at => Math.max(0, Math.round((at - t) / 60))))].sort((a, b) => a - b);
+  return [...live.values()].filter(e => e.route?.key === key)
+    .map(e => ({at: arrival(e.bus, e.route.trip, stop.id, t), running: punctuality(e)})).filter(x => x.at !== null)
+    .map(x => ({minutes: Math.max(0, Math.round((x.at - t) / 60)), running: x.running}))
+    .sort((a, b) => a.minutes - b.minutes)
+    .filter((x, i, all) => !i || x.minutes !== all[i - 1].minutes);
+}
+
+// "3 min ahead of schedule", or null if we can't say. The timetable is in whole minutes, so 1 either way is on time.
+function punctuality({bus, route}) {
+  if (mode !== "live" || !route || !services.length) return null;
+  const s = ahead(bus, route.trip, now(), secondsToday());
+  if (s === null) return null;
+  const m = Math.round(Math.abs(s) / 60);
+  return m <= 1 ? "On time" : s > 0 ? `${m} min ahead of schedule` : `${m} min late`;
 }
 
 const wait = m => m < 1 ? "now" : m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ""}`;
@@ -509,7 +520,7 @@ function stopCard(stop) {
   const lines = Object.entries(stop.times).map(([key, byService]) => {
     const r = routes.get(key);
     const all = [...new Set(Object.values(byService).flat())].sort((a, b) => a - b);
-    const line = el("div", {className: "line"}, el("h3", {}, el("i"), r.name), el("p", {className: "eta", hidden: true}), el("p", {className: "next"}),
+    const line = el("div", {className: "line"}, el("h3", {}, el("i"), r.name), el("p", {className: "eta", hidden: true}), el("p", {className: "running", hidden: true}), el("p", {className: "next"}),
       el("details", {}, el("summary", {textContent: `All ${all.length} scheduled times`}),
         el("ul", {className: "times"}, ...all.map(s => el("li", {textContent: clock(s)})))));
     line.style.setProperty("--route", r.color);
@@ -533,6 +544,9 @@ function refreshCard() {
     const {bus} = selected.bus, mph = shownMph(bus);
     setText($("doing"), bus.waiting ? `Stopped at ${REASON[bus.waiting]}` : mph === null ? "Waiting for update"
       : mph < 1 ? "Stopped" : `${bus.braking ? "Braking, " : ""}${mph} mph`);
+    const running = punctuality(selected.bus);
+    $("running").hidden = !running;
+    setText($("running"), running ?? "");
     const state = mode === "live" ? bus.freshness(now()) : "simulated", age = ago(now() - bus.time);
     $("age").dataset.state = state;
     setText($("age"), state === "simulated" ? "Simulated" : state === "idle" ? `Idle, updated ${age}`
@@ -543,8 +557,11 @@ function refreshCard() {
       const byService = selected.stop.times[line.dataset.key];
       const due = mode === "live" ? estimates(line.dataset.key, selected.stop) : [], eta = line.querySelector(".eta");
       eta.hidden = !due.length;
-      setText(eta, !due.length ? "" : `Bus at about ${clock(t + due[0] * 60)} (${wait(due[0])})`
-        + (due.length > 1 ? `, then ${due.slice(1).map(m => `${clock(t + m * 60)} (${wait(m)})`).join(", ")}` : ""));
+      setText(eta, !due.length ? "" : `Bus at about ${clock(t + due[0].minutes * 60)} (${wait(due[0].minutes)})`
+        + (due.length > 1 ? `, then ${due.slice(1).map(({minutes: m}) => `${clock(t + m * 60)} (${wait(m)})`).join(", ")}` : ""));
+      const running = line.querySelector(".running");
+      running.hidden = !due[0]?.running;
+      setText(running, due[0]?.running ?? "");
       const today = (mode === "live" ? services.flatMap(s => byService[s] || []) : Object.values(byService).flat()).sort((a, b) => a - b);
       const next = today.filter(s => s >= t).slice(0, 3);
       setText(line.querySelector(".next"), !today.length ? "No service today"

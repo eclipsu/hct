@@ -393,12 +393,24 @@ export class SimulatedBus extends Moving {
   }
 }
 
+// A recent position on the route, not idle, and not at the terminal waiting for its next departure.
+const underWay = (bus, now) => bus.on !== null && ["fresh", "recent", "old"].includes(bus.freshness(now))
+  && Math.abs(gap(bus.path, bus.on, 0)) >= 80;
+
+// Seconds ahead of the timetable at the last report (negative: late), or null. Compares with the nearest
+// scheduled trip, so a bus more than half the time between trips late looks early for the next one.
+export function ahead(bus, trip, now, secondsToday) {
+  if (!underWay(bus, now)) return null;
+  const reported = secondsToday - (now - bus.time), into = secondsAt(trip, bus.on);
+  return trip.starts.map(s => s + into - reported)
+    .reduce((best, d) => best === null || Math.abs(d) < Math.abs(best) ? d : best, null);
+}
+
 // When a live bus should reach a stop, epoch seconds: its last report plus the timetable's running time.
 // Null if that can't be said: old report, off the route, idle, at the terminal, or already past the stop.
 export function arrival(bus, trip, stopId, now) {
-  if (bus.on === null || !["fresh", "recent", "old"].includes(bus.freshness(now))) return null;
+  if (!underWay(bus, now)) return null;
   const {along, seconds, stops} = trip;
-  if (Math.abs(gap(bus.path, bus.on, 0)) < 80) return null; // may be waiting for its next departure
   const next = stops.findIndex((id, i) => id === stopId && along[i] > bus.on);
   if (next < 0) return null;
   return bus.time + seconds[next] - secondsAt(trip, bus.on);

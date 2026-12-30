@@ -25,6 +25,8 @@ It needs Python 3.9 or later and an internet connection, and no packages or API 
   that the bus is stuck.
 - **Arrival estimates** are the bus's last reported position plus the timetable's running time. No traffic data.
   Only for the bus's current loop, and not while it is idle, silent, off its route or at the terminal.
+- **Ahead, on time or late** compares a bus's last report with the nearest scheduled trip, so a very late bus can
+  look early for the next one.
 
 ## Stop photos
 
