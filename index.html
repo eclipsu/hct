@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hattiesburg live buses (unofficial)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<style>
+  html,body,#map{height:100%;margin:0}
+  #status{position:absolute;top:10px;right:10px;z-index:1000;background:#fff;color:#000;padding:6px 10px;border-radius:6px;font:14px sans-serif}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="status">Loading...</div>
+<script>
+const URL_ = "/buses"; // served by serve.py
+const COLORS = {green:"green", blue:"blue", orange:"orange", brown:"saddlebrown", red:"red", purple:"purple", gold:"goldenrod"};
+
+const map = L.map("map").setView([31.3271, -89.2903], 13);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {attribution: "&copy; OpenStreetMap contributors"}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const status = document.getElementById("status");
+
+async function update() {
+  try {
+    const res = await fetch(URL_, {cache: "no-store"});
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error ? data.error.message : res.status);
+    layer.clearLayers();
+    for (const {attributes: a, geometry: g} of data.features) {
+      if (!g) continue;
+      const name = String(a.full_name || "bus");
+      const color = Object.entries(COLORS).find(([k]) => name.toLowerCase().includes(k))?.[1] || "gray";
+      const age = Math.max(0, Math.round((Date.now() - a.location_timestamp) / 60000));
+      const mph = a.speed >= 0 ? Math.round(a.speed * 2.237) + " mph" : "speed unknown"; // assumes m/s
+      const label = document.createElement("span");
+      label.textContent = `${name}: ${mph}, ${age} min ago`;
+      L.circleMarker([g.y, g.x], {radius: 9, color, fillOpacity: age > 5 ? 0.2 : 0.9})
+        .bindTooltip(label).addTo(layer);
+    }
+    status.textContent = `${data.features.length} trackers, updated ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    status.textContent = "Feed error: " + e.message;
+  }
+  setTimeout(update, 15000);
+}
+update();
+</script>
+</body>
+</html>

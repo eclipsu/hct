@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hub City Transit map (unofficial)</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<aside id="panel" aria-label="Routes and details">
+  <div id="head">
+    <button id="handle" type="button" aria-label="Resize panel"><span></span></button>
+    <div class="title"><h1>Hub City Transit</h1><span class="tag">Unofficial</span></div>
+    <div class="switch" role="group" aria-label="Mode">
+      <button id="mode-live" type="button" aria-pressed="true">Live</button>
+      <button id="mode-sim" type="button" aria-pressed="false">Simulation</button>
+    </div>
+    <div id="player" role="group" aria-label="Simulation playback" hidden>
+      <button id="play" type="button">Pause</button>
+      <span id="clock"></span>
+      <input id="time" type="range" step="60" aria-label="Time of day">
+      <select id="rate" aria-label="Playback speed"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select>
+    </div>
+    <p id="status">Loading</p>
+    <p id="recording" hidden>Recording bus positions</p>
+  </div>
+  <div id="body">
+    <div id="notice" role="status" hidden></div>
+    <div id="home">
+      <section id="key">
+        <div class="field">
+          <span id="color-label">Color lines by</span>
+          <div class="switch" role="group" aria-labelledby="color-label">
+            <button id="by-speed" type="button" aria-pressed="true">Speed</button>
+            <button id="by-route" type="button" aria-pressed="false">Route</button>
+          </div>
+        </div>
+        <div id="speed-key">
+          <ul id="legend"></ul>
+          <p class="note">Line speeds in mph: <span id="source">scheduled, not actual</span></p>
+        </div>
+      </section>
+      <h2>Routes</h2>
+      <ul id="routes" aria-busy="true">
+        <li class="blank"></li><li class="blank"></li><li class="blank"></li><li class="blank"></li><li class="blank"></li><li class="blank"></li><li class="blank"></li>
+      </ul>
+      <section id="options" hidden>
+        <h2>Map</h2>
+        <label class="check"><input id="show-stop-signs" type="checkbox" checked>Stop signs</label>
+        <label class="check"><input id="show-signals" type="checkbox" checked>Traffic signals</label>
+        <p class="note">Stops, signs and signals appear when you zoom in.</p>
+        <div id="speeds">
+          <h2>Speed</h2>
+          <div class="field"><label for="band">Time of day</label><select id="band"></select></div>
+          <p class="note" id="band-note"></p>
+          <h2>Slowest stretches</h2>
+          <ol id="slowest"></ol>
+        </div>
+      </section>
+    </div>
+    <div id="view" hidden>
+      <button id="back" type="button">Back</button>
+      <div id="details"></div>
+    </div>
+  </div>
+</aside>
+<div id="map" role="region" aria-label="Map"></div>
+</body>
+</html>
