@@ -240,11 +240,23 @@ test("arrivals come from measured speeds, not the timetable", () => {
     const history = new History(), t = drive(history, "one", 500, 3000, 0, speed), bus = new LiveBus(square, []);
     const at = history.last.get("one").d;
     bus.report(report(square, at, t, speed), t + 5);
-    near(arrival(bus, loop, "b", t + 5, history, "one") - t, (6000 - at) / speed, 10);
-    assert.equal(arrival(bus, loop, "b", t + 400, history, "one"), null);   // report too old
-    assert.equal(arrival(bus, loop, "nowhere", t + 5, history, "one"), null);
-    assert.equal(arrival(bus, loop, "b", t + 5, new History(), "one"), null); // nothing measured yet
+    near(arrival(bus, loop, "b", t + 5, history, "one", []) - t, (6000 - at) / speed, 30);
+    assert.equal(arrival(bus, loop, "b", t + 700, history, "one", []), null);     // report too old
+    assert.equal(arrival(bus, loop, "nowhere", t + 5, history, "one", [t + 9999]), null);
+    near(arrival(bus, loop, "b", t + 5, new History(), "one", []) - t, (6000 - at) / 6.2, 10); // nothing measured yet
   }
+});
+
+test("a passed stop is predicted for the next loop, after the next departure", () => {
+  const history = new History(), bus = new LiveBus(square, []), at = starts => arrival(bus, loop, "b", 1005, history, "one", starts);
+  bus.report(report(square, 7000, 1000, 6), 1005);
+  const back = 1000 + 3000 / 6.2, out = 6000 / 6.2;
+  near(at([500, back + 600]), back + 600 + out, 10);    // early: waits for its departure
+  near(at([500, back - 120]), back + out, 10);          // a bit late: goes straight out
+  assert.equal(at([500]), null);                        // that was the last loop
+  const parked = new LiveBus(square, []);
+  parked.report(report(square, 10, 1000, 0), 1005);
+  near(arrival(parked, loop, "b", 1005, history, "two", [1300]), 1300 + out, 10);
 });
 
 test("a jam met by one bus delays the prediction for the next", () => {

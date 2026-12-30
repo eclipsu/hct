@@ -495,9 +495,10 @@ function streetView(stop) {
 
 // Each live bus due at the stop on this route, in minutes, soonest first.
 function estimates(key, stop) {
-  const t = now();
+  const t = now(), midnight = t - secondsToday();
+  const starts = services.length ? routes.get(key).trip.starts.map(s => midnight + s) : [];
   return [...live.values()].filter(e => e.route?.key === key)
-    .map(e => arrival(e.bus, e.route, stop.id, t, history, e.id)).filter(at => at !== null)
+    .map(e => arrival(e.bus, e.route, stop.id, t, history, e.id, starts)).filter(at => at !== null)
     .map(at => Math.max(0, Math.round((at - t) / 60))).sort((a, b) => a - b)
     .filter((m, i, all) => m !== all[i - 1]);
 }

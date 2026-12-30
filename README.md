@@ -24,8 +24,9 @@ It needs Python 3.9 or later and an internet connection, and no packages or API 
   "??" after that. "idle" means two or more reports in a row without moving. Red means no recent report, not
   that the bus is stuck.
 - **Arrival times** use the bus's last reported position and how fast buses have really been covering the road
-  ahead, from the last 3 hours of reports, newest counting most. No timetable. It needs a few minutes of reports
-  first. The buffer is only in memory, fills while someone has the map open, and is gone when the app stops.
+  ahead, from the last 3 hours of reports, newest counting most. Until there are reports it assumes 14 mph, stops
+  included. For a bus that has passed the stop it is the next loop, which starts no earlier than the timetable's
+  departure. The buffer is only in memory, fills while someone has the map open, and is gone when the app stops.
 - **Ahead, on time or late** compares a bus's last report with the nearest scheduled trip, so a very late bus can
   look early for the next one.
 

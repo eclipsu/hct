@@ -188,6 +188,8 @@ function scheduledPace(trip, d) {
 const KEEP_S = 3 * 3600;       // how much recent movement to remember
 const HALF_LIFE_S = 1200;      // older movement counts for less
 const BIN_M = 200;
+const TYPICAL = 6.2;           // m/s, stops included: where to start before anything is measured
+const LATE_S = 300;
 const TRUST_M = 400;           // metres of evidence at which a stretch's own pace counts as much as the general one
 
 // Recent real movement of every bus. Pace is seconds per metre, so time stuck or at stops is included.
@@ -209,16 +211,15 @@ export class History {
     this.moves.set(route.key, list);
   }
 
-  // Seconds to cover the route from one distance to another, or null with nothing to go on.
+  // Seconds to cover the route from one distance to another.
   travel(route, from, to, id, now) {
     const weigh = m => 0.5 ** (Math.max(0, now - m.time) / HALF_LIFE_S);
     const total = list => list.reduce((s, m) => ({t: s.t + m.took * weigh(m), d: s.d + m.went * weigh(m)}), {t: 0, d: 0});
     const all = total([...this.moves.values()].flat());
-    if (all.d < 500) return null;
     // Each level leans on the wider one until it has evidence of its own: all buses, this route, this bus.
     const lean = (s, wider, metres) => (s.t + wider * metres) / (s.d + metres);
     const moves = this.moves.get(route.key) ?? [];
-    const general = lean(total(moves), all.t / all.d, 1000);
+    const general = lean(total(moves), lean(all, 1 / TYPICAL, 1000), 1000);
     const own = lean(total(moves.filter(m => m.id === id && now - m.time < 600)), general, 1500);
     let seconds = 0;
     for (let at = from; at < to; at += BIN_M) {
@@ -460,13 +461,20 @@ export function ahead(bus, trip, now, secondsToday) {
     .reduce((best, d) => best === null || Math.abs(d) < Math.abs(best) ? d : best, null);
 }
 
-// When a live bus should reach a stop, epoch seconds: its last report plus how long buses have really been
-// taking over that road. Null if that can't be said: no data yet, or the bus isn't under way or is past the stop.
-export function arrival(bus, route, stopId, now, history, id) {
-  if (!underWay(bus, now)) return null;
-  const {along, stops} = route.trip, next = stops.findIndex((s, i) => s === stopId && along[i] > bus.on);
-  const takes = next < 0 ? null : history.travel(route, bus.on, along[next], id, now);
-  return takes === null ? null : bus.time + takes;
+// When a live bus should next reach a stop, epoch seconds: its last report plus how long buses have really been
+// taking over that road. If it has passed the stop, that means its next loop, which it won't start before
+// the next departure time (starts, epoch seconds). Null if it is off its route or has no loop left today.
+export function arrival(bus, route, stopId, now, history, id, starts) {
+  if (bus.on === null || now - bus.time > 600) return null;
+  const {along, stops} = route.trip, from = bus.stillFor >= 2 ? now : bus.time; // idle: as if it left now
+  const waiting = Math.abs(gap(bus.path, bus.on, 0)) < 80;
+  const next = waiting ? -1 : stops.findIndex((s, i) => s === stopId && along[i] > bus.on);
+  if (next >= 0) return from + history.travel(route, bus.on, along[next], id, now);
+  const first = stops.indexOf(stopId);
+  const back = waiting ? from : from + history.travel(route, bus.on, bus.path.len, id, now);
+  const start = starts.find(s => s >= back - LATE_S); // running late, it goes straight out again
+  if (first < 0 || start === undefined) return null;
+  return Math.max(back, start) + (first ? history.travel(route, 0, along[first], id, now) : 0);
 }
 
 // Join trips into vehicles: a bus takes the next trip that starts after it gets back.
